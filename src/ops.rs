@@ -7,6 +7,10 @@ pub(crate) fn op_log(#[string] msg: String) {
     println!("[JS] {msg}");
 }
 
+
+
+
+// Player commands
 #[op2(fast)]
 pub(crate) fn op_player_set_walk_speed(
     state: &mut OpState,
@@ -45,6 +49,8 @@ pub(crate) fn op_player_set_run_speed(
     queue.push(GameCommand::SetPlayerRunSpeed { request_id, speed });
 }
 
+
+// Map commands
 #[op2(fast)]
 pub(crate) fn op_map_load(
     state: &mut OpState,
@@ -78,6 +84,8 @@ pub(crate) fn op_map_current(state: &mut OpState, request_id: u32) {
         .push(GameCommand::GetCurrentMap { request_id });
 }
 
+
+// UI commands
 #[op2(fast)]
 pub(crate) fn op_ui_load(
     state: &mut OpState,
@@ -143,6 +151,21 @@ pub(crate) fn op_ui_unload(state: &mut OpState, request_id: u32, instance_id: u3
             instance_id,
         });
 }
+
+
+//Discord commands
+#[op2(fast)]
+pub(crate) fn op_discord_update_activity(
+    state: &mut OpState,
+    request_id: u32,
+    #[string] activity: String,
+) {
+    state
+        .borrow::<GameCommandQueue>()
+        .push(GameCommand::UpdateDiscordActivity { request_id, activity });
+}
+
+
 
 #[op2]
 #[string]

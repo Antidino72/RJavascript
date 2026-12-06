@@ -26,6 +26,7 @@ pub enum GameCommand {
     UpdateHud { request_id: u32, instance_id: u32, values: Map<String, Value> },
     SetHudVisibility { request_id: u32, instance_id: u32, visible: bool },
     UnloadHud { request_id: u32, instance_id: u32 },
+    UpdateDiscordActivity { request_id: u32, activity: String },
 }
 
 #[derive(serde::Serialize)]
