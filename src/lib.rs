@@ -13,6 +13,7 @@ use ops::{
     op_map_unload, op_player_set_run_speed, op_player_set_walk_speed, op_ui_load,
     op_ui_unload, op_ui_update, op_ui_visibility,
 };
+use crate::ops::op_discord_update_activity;
 
 extension!(game_api, ops = [
     op_log,
@@ -26,6 +27,7 @@ extension!(game_api, ops = [
     op_ui_visibility,
     op_ui_unload,
     op_command_poll,
+    op_discord_update_activity,
 ]);
 
 pub struct JavascriptRuntime {
@@ -204,5 +206,42 @@ mod tests {
 
         let error = runtime.update(1.0 / 60.0).expect_err("update should fail");
         assert!(format!("{error:#}").contains("expected update failure"));
+    }
+
+    #[test]
+    fn promise_callbacks_resolve_after_execute_script() {
+        let script = TestScript::new("");
+        let mut javascript = JavascriptRuntime::new(GameCommandQueue::default(), &script.0)
+            .expect("initialize runtime");
+
+        javascript
+            .runtime
+            .execute_script(
+                "promise-resolution.js",
+                r#"
+                    globalThis.promiseState = "pending";
+                    Promise.resolve("resolved").then(value => {
+                        globalThis.promiseState = value;
+                    });
+                "#,
+            )
+            .expect("schedule promise callback");
+
+        javascript
+            .tokio_runtime
+            .block_on(javascript.runtime.run_event_loop(Default::default()))
+            .expect("run JavaScript event loop");
+
+        javascript
+            .runtime
+            .execute_script(
+                "promise-resolution-check.js",
+                r#"
+                    if (globalThis.promiseState !== "resolved") {
+                        throw new Error("promise callback did not resolve");
+                    }
+                "#,
+            )
+            .expect("verify promise callback resolved");
     }
 }
