@@ -31,13 +31,26 @@ extension!(game_api, ops = [
 pub struct JavascriptRuntime {
     runtime: JsRuntime,
     tokio_runtime: tokio::runtime::Runtime,
+    sdk: PathBuf,
 }
 
 impl JavascriptRuntime {
-    pub fn new(queue: GameCommandQueue, script_path: &Path) -> anyhow::Result<Self> {
+    pub fn new(queue: GameCommandQueue, script_path: &Path, sdk : &Path) -> anyhow::Result<Self> {
         let module_specifier = ModuleSpecifier::from_file_path(script_path).map_err(|_| {
             anyhow::anyhow!("Invalid JavaScript module path: {}", script_path.display())
         })?;
+
+        let validate_sdk_path = fs::exists(sdk) && sdk.is_file();
+        if !validate_sdk_path {
+            return Err(anyhow::anyhow!(
+                "Invalid SDK path: {}. Please ensure the SDK file exists.",
+                sdk.display()
+            ));
+        }
+        
+        
+
+
         let tokio_runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()?;
@@ -56,7 +69,7 @@ impl JavascriptRuntime {
         runtime
             .execute_script(
                 "bootstrap.js",
-                include_str!("../../../tools/rsource_build/dist/game.bundle.js"),
+                include_str!(sdk),
             )
             .context("Failed to initialize the RSource JavaScript SDK")?;
         tokio_runtime.block_on(async {
@@ -75,6 +88,7 @@ impl JavascriptRuntime {
         let mut javascript = Self {
             runtime,
             tokio_runtime,
+            sdk: sdk.to_path_buf(),
         };
 
         javascript.dispatch(GameEvent::Start)?;
