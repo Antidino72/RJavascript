@@ -2,7 +2,7 @@
 
 ![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
-![deno_core](https://img.shields.io/badge/deno__core-000000?logo=deno&logoColor=white)
+![rquickjs](https://img.shields.io/badge/rquickjs-000000?logo=quickjs&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 **RJavascript** est une bibliothèque Rust développée spécifiquement pour [RSource](https://github.com/Antidino72/RSource). Elle fournit une couche d'abstraction permettant de gérer l'intégration d'un runtime JavaScript dans un projet Rust.
@@ -24,7 +24,7 @@ RJavascript ne contient pas de logique métier ou de fonctionnalités propres au
 
 ## Runtime
 
-RJavascript utilise actuellement [`deno_core`](https://github.com/denoland/deno_core) comme runtime JavaScript.
+RJavascript utilise actuellement [`rquickjs`](https://github.com/DelSkayn/rquickjs) comme runtime JavaScript.
 
 Son architecture vise toutefois à isoler cette dépendance afin de permettre une éventuelle migration vers un autre runtime sans nécessiter de modifications majeures dans RSource.
 

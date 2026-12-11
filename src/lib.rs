@@ -1,94 +1,67 @@
-use deno_core::{FsModuleLoader, JsRuntime, ModuleSpecifier, RuntimeOptions, extension};
-use game_command::GameCommandQueue;
 use anyhow::Context;
-use std::{path::Path, rc::Rc};
-
+use game_command::GameCommandQueue;
+use rquickjs::loader::{FileResolver, ScriptLoader};
+use rquickjs::{CaughtError, Context as JsContext, Ctx, Error as JsError, Module, Runtime};
+use std::path::Path;
 pub mod events;
 pub mod game_command;
 pub mod ops;
+mod path;
+
+mod class;
+mod test;
+
+pub use test::quickjs;
 
 use events::GameEvent;
-use ops::{
-    op_command_poll, op_log, op_map_current, op_map_load,
-    op_map_unload, op_player_set_run_speed, op_player_set_walk_speed, op_ui_load,
-    op_ui_unload, op_ui_update, op_ui_visibility,
-};
-
-extension!(game_api, ops = [
-    op_log,
-    op_player_set_walk_speed,
-    op_player_set_run_speed,
-    op_map_load,
-    op_map_unload,
-    op_map_current,
-    op_ui_load,
-    op_ui_update,
-    op_ui_visibility,
-    op_ui_unload,
-    op_command_poll,
-]);
-
 pub struct JavascriptRuntime {
-    runtime: JsRuntime,
-    tokio_runtime: tokio::runtime::Runtime,
-    sdk: PathBuf,
+    _runtime: Runtime,
+    context: JsContext,
 }
 
 impl JavascriptRuntime {
-    pub fn new(queue: GameCommandQueue, script_path: &Path, sdk : &Path) -> anyhow::Result<Self> {
-        let module_specifier = ModuleSpecifier::from_file_path(script_path).map_err(|_| {
-            anyhow::anyhow!("Invalid JavaScript module path: {}", script_path.display())
-        })?;
+    pub fn new(queue: GameCommandQueue, script_path: &Path, sdk: &str) -> anyhow::Result<Self> {
+        path::check_valid_file_path(sdk).context("Invalid SDK path")?;
+        path::check_valid_file_path(
+            script_path
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("Invalid JavaScript module path"))?,
+        )
+        .context("Invalid JavaScript module path")?;
 
-        let validate_sdk_path = fs::exists(sdk) && sdk.is_file();
-        if !validate_sdk_path {
-            return Err(anyhow::anyhow!(
-                "Invalid SDK path: {}. Please ensure the SDK file exists.",
-                sdk.display()
-            ));
-        }
-        
-        
+        let sdk_source = std::fs::read_to_string(sdk)
+            .with_context(|| format!("Failed to read JavaScript SDK at {sdk}"))?;
+        let script_source = std::fs::read_to_string(script_path)
+            .with_context(|| format!("Failed to read game module at {}", script_path.display()))?;
+        let module_name = relative_module_path(script_path)?;
+        let runtime = Runtime::new().context("Failed to create JavaScript runtime")?;
+        runtime.set_loader(FileResolver::default(), ScriptLoader::default());
+        let context = JsContext::full(&runtime).context("Failed to create JavaScript context")?;
 
-
-        let tokio_runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()?;
-
-        let mut runtime = {
-            let _guard = tokio_runtime.enter();
-            let runtime = JsRuntime::new(RuntimeOptions {
-                module_loader: Some(Rc::new(FsModuleLoader)),
-                extensions: vec![game_api::init()],
-                ..Default::default()
-            });
-
-            runtime.op_state().borrow_mut().put(queue);
-            runtime
-        };
-        runtime
-            .execute_script(
-                "bootstrap.js",
-                include_str!(sdk),
-            )
-            .context("Failed to initialize the RSource JavaScript SDK")?;
-        tokio_runtime.block_on(async {
-            let module_id = runtime
-                .load_main_es_module(&module_specifier)
-                .await
+        context.with(|ctx| -> anyhow::Result<()> {
+            ops::install(ctx.clone(), queue)?;
+            ctx.eval::<(), _>(sdk_source)
+                .map_err(|error| js_error(&ctx, error))
+                .context("Failed to initialize the RSource JavaScript SDK")?;
+            Module::evaluate(ctx.clone(), module_name, script_source)
+                .map_err(|error| js_error(&ctx, error))
                 .with_context(|| {
                     format!("Failed to load game module at {}", script_path.display())
+                })?
+                .finish::<()>()
+                .map_err(|error| js_error(&ctx, error))
+                .with_context(|| {
+                    format!(
+                        "Failed to evaluate game module at {}",
+                        script_path.display()
+                    )
                 })?;
-            let evaluation = runtime.mod_evaluate(module_id);
-            runtime.run_event_loop(Default::default()).await?;
-            evaluation.await?;
-            Ok::<_, anyhow::Error>(())
+            Ok(())
         })?;
 
         let mut javascript = Self {
-            runtime,
-            tokio_runtime,
-            sdk: sdk.to_path_buf(),
+            _runtime: runtime,
+            context,
         };
 
         javascript.dispatch(GameEvent::Start)?;
@@ -100,9 +73,36 @@ impl JavascriptRuntime {
     }
 
     fn dispatch(&mut self, event: GameEvent) -> anyhow::Result<()> {
-        let _guard = self.tokio_runtime.enter();
-        events::dispatch(&mut self.runtime, event)
+        events::dispatch(&self.context, event)
     }
+}
+
+fn js_error(ctx: &Ctx<'_>, error: JsError) -> anyhow::Error {
+    anyhow::anyhow!("{}", CaughtError::from_error(ctx, error))
+}
+
+fn relative_module_path(path: &Path) -> anyhow::Result<String> {
+    let current_dir = std::env::current_dir()?.canonicalize()?;
+    let module_path = path.canonicalize()?;
+    let current_components = current_dir.components().collect::<Vec<_>>();
+    let module_components = module_path.components().collect::<Vec<_>>();
+    let common_components = current_components
+        .iter()
+        .zip(&module_components)
+        .take_while(|(left, right)| left == right)
+        .count();
+
+    let mut relative_path = std::path::PathBuf::new();
+    for component in current_components.iter().skip(common_components) {
+        if matches!(component, std::path::Component::Normal(_)) {
+            relative_path.push("..");
+        }
+    }
+    for component in module_components.iter().skip(common_components) {
+        relative_path.push(component.as_os_str());
+    }
+
+    Ok(relative_path.to_string_lossy().replace('\\', "/"))
 }
 
 #[cfg(test)]
@@ -113,29 +113,58 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
-    use super::{JavascriptRuntime, game_command::{GameCommand, GameCommandQueue}};
+    use super::{
+        game_command::{GameCommand, GameCommandQueue},
+        JavascriptRuntime,
+    };
 
     static NEXT_SCRIPT_ID: AtomicUsize = AtomicUsize::new(0);
 
-    struct TestScript(PathBuf);
+    struct TestScript {
+        script_path: PathBuf,
+        sdk_path: PathBuf,
+    }
 
     impl TestScript {
         fn new(source: &str) -> Self {
             let id = NEXT_SCRIPT_ID.fetch_add(1, Ordering::Relaxed);
-            let directory = std::env::temp_dir().join(format!(
-                "rsource-js-runtime-{}-{id}",
-                std::process::id()
-            ));
+            let directory = std::env::temp_dir()
+                .join(format!("rsource-js-runtime-{}-{id}", std::process::id()));
             fs::create_dir_all(&directory).expect("create test script directory");
-            let path = directory.join("game.js");
-            fs::write(&path, source).expect("write test script");
-            Self(path)
+            let script_path = directory.join("game.js");
+            let sdk_path = directory.join("sdk.js");
+            fs::write(&script_path, source).expect("write test script");
+            fs::write(
+                &sdk_path,
+                r#"
+                    globalThis.RSource = {
+                        logger: { info: (message) => Deno.core.ops.op_log(message) },
+                        player: {
+                            setSpeed: (speed) => Deno.core.ops.op_player_set_walk_speed(0, speed),
+                            setRunSpeed: (speed) => Deno.core.ops.op_player_set_run_speed(0, speed),
+                        },
+                        map: {
+                            load: (path) => Deno.core.ops.op_map_load(0, path),
+                            current: () => Deno.core.ops.op_map_current(0),
+                            unload: () => Deno.core.ops.op_map_unload(0),
+                        },
+                        ui: { loadHud: (id) => Deno.core.ops.op_ui_load(0, id) },
+                    };
+                    globalThis.__rsourceCommandPoll = () =>
+                        Deno.core.ops.op_command_poll();
+                "#,
+            )
+            .expect("write test SDK");
+            Self {
+                script_path,
+                sdk_path,
+            }
         }
     }
 
     impl Drop for TestScript {
         fn drop(&mut self) {
-            if let Some(directory) = self.0.parent() {
+            if let Some(directory) = self.script_path.parent() {
                 let _ = fs::remove_dir_all(directory);
             }
         }
@@ -163,8 +192,15 @@ mod tests {
             "#,
         );
         let queue = GameCommandQueue::default();
-        let mut runtime = JavascriptRuntime::new(queue.clone(), &script.0)
-            .expect("initialize runtime and load SDK");
+        let mut runtime = JavascriptRuntime::new(
+            queue.clone(),
+            &script.script_path,
+            script
+                .sdk_path
+                .to_str()
+                .expect("test SDK path should be valid UTF-8"),
+        )
+        .expect("initialize runtime and load SDK");
 
         assert_eq!(queue.len(), 5);
         runtime.update(1.0 / 60.0).expect("first update");
@@ -213,10 +249,51 @@ mod tests {
                 };
             "#,
         );
-        let mut runtime = JavascriptRuntime::new(GameCommandQueue::default(), &script.0)
-            .expect("initialize runtime");
+        let mut runtime = JavascriptRuntime::new(
+            GameCommandQueue::default(),
+            &script.script_path,
+            script
+                .sdk_path
+                .to_str()
+                .expect("test SDK path should be valid UTF-8"),
+        )
+        .expect("initialize runtime");
 
         let error = runtime.update(1.0 / 60.0).expect_err("update should fail");
-        assert!(format!("{error:#}").contains("expected update failure"));
+        assert!(
+            format!("{error:#}").contains("expected update failure"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn game_modules_can_import_relative_modules() {
+        let script = TestScript::new(r#"import "./helper.js";"#);
+        fs::write(
+            script.script_path.with_file_name("helper.js"),
+            r#"
+                globalThis.onStart = () => {
+                    void RSource.player.setSpeed(7);
+                };
+            "#,
+        )
+        .expect("write imported JavaScript module");
+        let queue = GameCommandQueue::default();
+
+        JavascriptRuntime::new(
+            queue.clone(),
+            &script.script_path,
+            script
+                .sdk_path
+                .to_str()
+                .expect("test SDK path should be valid UTF-8"),
+        )
+        .expect("initialize runtime with an imported module");
+
+        assert_eq!(queue.len(), 1);
+        queue.execute_pending(|command| match command {
+            GameCommand::SetPlayerWalkSpeed { speed, .. } => assert_eq!(speed, 7.0),
+            _ => panic!("unexpected command from imported module"),
+        });
     }
 }

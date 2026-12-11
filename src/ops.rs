@@ -1,151 +1,150 @@
-use deno_core::{OpState, op2};
+use rquickjs::{Ctx, Function, Object, Result};
 
 use crate::game_command::{GameCommand, GameCommandQueue, GameCommandResult};
 
-#[op2(fast)]
-pub(crate) fn op_log(#[string] msg: String) {
-    println!("[JS] {msg}");
-}
+pub(crate) fn install<'js>(ctx: Ctx<'js>, queue: GameCommandQueue) -> Result<()> {
+    let ops = Object::new(ctx.clone())?;
 
-#[op2(fast)]
-pub(crate) fn op_player_set_walk_speed(
-    state: &mut OpState,
-    request_id: u32,
-    speed: f32,
-) {
-    let queue = state.borrow::<GameCommandQueue>();
-    if !speed.is_finite() || speed <= 0.0 {
-        queue.push_result(GameCommandResult {
-            request_id,
-            ok: false,
-            value: None,
-            error: Some("Player walk speed must be a finite number greater than zero".to_owned()),
-        });
-        return;
-    }
-    queue.push(GameCommand::SetPlayerWalkSpeed { request_id, speed });
-}
+    let log = Function::new(ctx.clone(), |message: String| {
+        println!("[JS] {message}");
+    })?;
+    ops.set("op_log", log)?;
 
-#[op2(fast)]
-pub(crate) fn op_player_set_run_speed(
-    state: &mut OpState,
-    request_id: u32,
-    speed: f32,
-) {
-    let queue = state.borrow::<GameCommandQueue>();
-    if !speed.is_finite() || speed <= 0.0 {
-        queue.push_result(GameCommandResult {
-            request_id,
-            ok: false,
-            value: None,
-            error: Some("Player run speed must be a finite number greater than zero".to_owned()),
-        });
-        return;
-    }
-    queue.push(GameCommand::SetPlayerRunSpeed { request_id, speed });
-}
-
-#[op2(fast)]
-pub(crate) fn op_map_load(
-    state: &mut OpState,
-    request_id: u32,
-    #[string] path: String,
-) {
-    let queue = state.borrow::<GameCommandQueue>();
-    if path.trim().is_empty() {
-        queue.push_result(GameCommandResult {
-            request_id,
-            ok: false,
-            value: None,
-            error: Some("Map path must not be empty".to_owned()),
-        });
-        return;
-    }
-    queue.push(GameCommand::LoadMap { request_id, path });
-}
-
-#[op2(fast)]
-pub(crate) fn op_map_unload(state: &mut OpState, request_id: u32) {
-    state
-        .borrow::<GameCommandQueue>()
-        .push(GameCommand::UnloadMap { request_id });
-}
-
-#[op2(fast)]
-pub(crate) fn op_map_current(state: &mut OpState, request_id: u32) {
-    state
-        .borrow::<GameCommandQueue>()
-        .push(GameCommand::GetCurrentMap { request_id });
-}
-
-#[op2(fast)]
-pub(crate) fn op_ui_load(
-    state: &mut OpState,
-    request_id: u32,
-    #[string] hud_id: String,
-) {
-    state
-        .borrow::<GameCommandQueue>()
-        .push(GameCommand::LoadHud { request_id, hud_id });
-}
-
-#[op2(fast)]
-pub(crate) fn op_ui_update(
-    state: &mut OpState,
-    request_id: u32,
-    instance_id: u32,
-    #[string] values_json: String,
-) {
-    let values = match serde_json::from_str(&values_json) {
-        Ok(values) => values,
-        Err(error) => {
-            eprintln!("[HUD] Invalid HUD bindings JSON: {error}");
-            state
-                .borrow::<GameCommandQueue>()
-                .push_result(GameCommandResult {
+    let command_queue = queue.clone();
+    let set_walk_speed = Function::new(
+        ctx.clone(),
+        move |request_id: u32, speed: f32| -> Result<()> {
+            if !speed.is_finite() || speed <= 0.0 {
+                command_queue.push_result(GameCommandResult {
                     request_id,
                     ok: false,
                     value: None,
-                    error: Some(format!("Invalid HUD bindings JSON: {error}")),
+                    error: Some(
+                        "Player walk speed must be a finite number greater than zero".to_owned(),
+                    ),
                 });
-            return;
-        }
-    };
-    state.borrow::<GameCommandQueue>().push(GameCommand::UpdateHud {
-        request_id,
-        instance_id,
-        values,
-    });
-}
+            } else {
+                command_queue.push(GameCommand::SetPlayerWalkSpeed { request_id, speed });
+            }
+            Ok(())
+        },
+    )?;
+    ops.set("op_player_set_walk_speed", set_walk_speed)?;
 
-#[op2(fast)]
-pub(crate) fn op_ui_visibility(
-    state: &mut OpState,
-    request_id: u32,
-    instance_id: u32,
-    visible: bool,
-) {
-    state
-        .borrow::<GameCommandQueue>()
-        .push(GameCommand::SetHudVisibility {
+    let command_queue = queue.clone();
+    let set_run_speed = Function::new(
+        ctx.clone(),
+        move |request_id: u32, speed: f32| -> Result<()> {
+            if !speed.is_finite() || speed <= 0.0 {
+                command_queue.push_result(GameCommandResult {
+                    request_id,
+                    ok: false,
+                    value: None,
+                    error: Some(
+                        "Player run speed must be a finite number greater than zero".to_owned(),
+                    ),
+                });
+            } else {
+                command_queue.push(GameCommand::SetPlayerRunSpeed { request_id, speed });
+            }
+            Ok(())
+        },
+    )?;
+    ops.set("op_player_set_run_speed", set_run_speed)?;
+
+    let command_queue = queue.clone();
+    let map_load = Function::new(
+        ctx.clone(),
+        move |request_id: u32, path: String| -> Result<()> {
+            if path.trim().is_empty() {
+                command_queue.push_result(GameCommandResult {
+                    request_id,
+                    ok: false,
+                    value: None,
+                    error: Some("Map path must not be empty".to_owned()),
+                });
+            } else {
+                command_queue.push(GameCommand::LoadMap { request_id, path });
+            }
+            Ok(())
+        },
+    )?;
+    ops.set("op_map_load", map_load)?;
+
+    let command_queue = queue.clone();
+    let map_unload = Function::new(ctx.clone(), move |request_id: u32| {
+        command_queue.push(GameCommand::UnloadMap { request_id });
+    })?;
+    ops.set("op_map_unload", map_unload)?;
+
+    let command_queue = queue.clone();
+    let map_current = Function::new(ctx.clone(), move |request_id: u32| {
+        command_queue.push(GameCommand::GetCurrentMap { request_id });
+    })?;
+    ops.set("op_map_current", map_current)?;
+
+    let command_queue = queue.clone();
+    let ui_load = Function::new(ctx.clone(), move |request_id: u32, hud_id: String| {
+        command_queue.push(GameCommand::LoadHud { request_id, hud_id });
+    })?;
+    ops.set("op_ui_load", ui_load)?;
+
+    let command_queue = queue.clone();
+    let ui_update = Function::new(
+        ctx.clone(),
+        move |request_id: u32, instance_id: u32, values_json: String| -> Result<()> {
+            let values = match serde_json::from_str(&values_json) {
+                Ok(values) => values,
+                Err(error) => {
+                    eprintln!("[HUD] Invalid HUD bindings JSON: {error}");
+                    command_queue.push_result(GameCommandResult {
+                        request_id,
+                        ok: false,
+                        value: None,
+                        error: Some(format!("Invalid HUD bindings JSON: {error}")),
+                    });
+                    return Ok(());
+                }
+            };
+            command_queue.push(GameCommand::UpdateHud {
+                request_id,
+                instance_id,
+                values,
+            });
+            Ok(())
+        },
+    )?;
+    ops.set("op_ui_update", ui_update)?;
+
+    let command_queue = queue.clone();
+    let ui_visibility = Function::new(
+        ctx.clone(),
+        move |request_id: u32, instance_id: u32, visible: bool| {
+            command_queue.push(GameCommand::SetHudVisibility {
+                request_id,
+                instance_id,
+                visible,
+            });
+        },
+    )?;
+    ops.set("op_ui_visibility", ui_visibility)?;
+
+    let command_queue = queue.clone();
+    let ui_unload = Function::new(ctx.clone(), move |request_id: u32, instance_id: u32| {
+        command_queue.push(GameCommand::UnloadHud {
             request_id,
             instance_id,
-            visible,
         });
-}
+    })?;
+    ops.set("op_ui_unload", ui_unload)?;
 
-#[op2(fast)]
-pub(crate) fn op_ui_unload(state: &mut OpState, request_id: u32, instance_id: u32) {
-    state
-        .borrow::<GameCommandQueue>()
-        .push(GameCommand::UnloadHud {
-            request_id,
-            instance_id,
-        });
-}
+    let command_poll = Function::new(ctx.clone(), move || queue.take_results_json())?;
+    ops.set("op_command_poll", command_poll)?;
 
-#[op2]
-#[string]
-pub(crate) fn op_command_poll(state: &mut OpState) -> String {
-    state.borrow::<GameCommandQueue>().take_results_json()
+    let core = Object::new(ctx.clone())?;
+    core.set("ops", ops)?;
+    let deno = Object::new(ctx.clone())?;
+    deno.set("core", core)?;
+    ctx.globals().set("Deno", deno)?;
+    Ok(())
 }
